@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🍔 QuickTable POS & Booking (Super UX Version)</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        .spinner { border: 3px solid rgba(0,0,0,.1); width: 36px; height: 36px; border-radius: 50%; border-left-color: #f97316; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen max-w-md mx-auto shadow-lg border-x border-gray-200 flex flex-col relative pb-16">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-black/40 z-[90] flex items-center justify-center hidden">
+        <div class="bg-white p-5 rounded-2xl shadow-xl flex flex-col items-center gap-3">
+            <div class="spinner"></div>
+            <p class="text-sm font-bold text-gray-700">กำลังประมวลผลข้อมูล...</p>
+        </div>
+    </div>
+
+    <div id="modal-custom-dialog" class="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl w-full max-w-xs p-5 shadow-2xl text-center space-y-4">
+            <div id="dialog-icon" class="text-3xl">⚠️</div>
+            <h3 id="dialog-title" class="text-base font-bold text-gray-800">ยืนยันการทำรายการ</h3>
+            <p id="dialog-message" class="text-xs text-gray-500"></p>
+            
+            <div id="dialog-input-container" class="hidden space-y-2">
+                <input id="dialog-input-field" type="text" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm focus:outline-orange-500" placeholder="กรอกข้อมูลที่นี่...">
+                
+                <div id="dialog-booking-fields" class="hidden space-y-2 text-left">
+                    <div>
+                        <label class="text-[10px] font-bold text-gray-500 block mb-0.5">จำนวนผู้เข้าใช้บริการ (คน)</label>
+                        <input id="dialog-input-count" type="number" min="1" value="1" class="w-full p-2 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <div id="dialog-expire-time-container">
+                        <label class="text-[10px] font-bold text-red-500 block mb-0.5">ต้องการจองโต๊ะถึงกี่โมง (หากเกินเวลาจะโดนยกเลิกอัตโนมัติ)</label>
+                        <input id="dialog-input-expire-time" type="time" class="w-full p-2 border border-red-300 rounded-xl text-sm focus:outline-red-500">
+                    </div>
+                </div>
+
+                <div id="dialog-table-fields" class="hidden space-y-2 text-left">
+                    <div>
+                        <label class="text-[10px] font-bold text-gray-500 block mb-0.5">จำนวนที่นั่งของโต๊ะนี้ (คน)</label>
+                        <input id="dialog-input-seats" type="number" min="1" value="4" class="w-full p-2 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                </div>
+            </div>
+
+            <div id="dialog-food-order-fields" class="hidden space-y-3 text-left">
+                <div>
+                    <label class="text-[11px] font-bold text-gray-500 block mb-1">จำนวนอาหาร (จาน/ชุด)</label>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="adjustDialogQty(-1)" class="w-10 h-10 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold text-lg flex items-center justify-center">-</button>
+                        <input id="dialog-food-qty" type="number" min="1" value="1" class="flex-1 p-2 text-center border border-gray-300 rounded-xl font-bold text-base focus:outline-orange-500">
+                        <button type="button" onclick="adjustDialogQty(1)" class="w-10 h-10 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold text-lg flex items-center justify-center">+</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[11px] font-bold text-gray-500 block mb-1">หมายเหตุเพิ่มเติม (ถ้ามี)</label>
+                    <input id="dialog-food-note" type="text" placeholder="เช่น ไม่เอาผัก / เผ็ดน้อย / แยกน้ำซอส" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs focus:outline-orange-500">
+                </div>
+            </div>
+
+            <div class="flex gap-2 pt-2">
+                <button id="btn-dialog-cancel" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2 rounded-xl text-xs">ยกเลิก</button>
+                <button id="btn-dialog-confirm" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 rounded-xl text-xs">ตกลง</button>
+            </div>
+        </div>
+    </div>
+
+    <header class="bg-orange-500 text-white p-4 flex justify-between items-center sticky top-0 z-40 shadow">
+        <h1 class="text-xl font-bold flex items-center gap-1.5">🍔 <span>QuickTable</span></h1>
+        <button id="btn-logout" class="hidden bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded-full text-xs font-semibold shadow">
+            ออกจากระบบ 🚪
+        </button>
+    </header>
+
+    <main class="p-4 flex-1 overflow-y-auto">
+        
+        <div id="view-auth" class="space-y-6 mt-6">
+            <div id="box-login" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                <div class="text-center mb-6">
+                    <h2 class="text-xl font-black text-gray-800">ยินดีต้อนรับ!</h2>
+                    <p class="text-xs text-gray-400 mt-1">ล็อกอินเข้าใช้งานระบบร้านอาหาร</p>
+                </div>
+                <div class="space-y-3">
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">Username</label>
+                        <input id="login-user" type="text" placeholder="ชื่อผู้ใช้" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">Password</label>
+                        <input id="login-pass" type="password" placeholder="รหัสผ่าน" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <button id="btn-submit-login" class="w-full bg-orange-500 text-white p-3 rounded-xl font-bold hover:bg-orange-600 shadow mt-2">เข้าสู่ระบบ</button>
+                </div>
+                <p class="text-center text-xs text-gray-500 mt-5">ยังไม่มีบัญชีลูกค้า? <span id="go-register" class="text-orange-500 font-bold underline cursor-pointer">สมัครสมาชิกที่นี่</span></p>
+            </div>
+
+            <div id="box-register" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 hidden">
+                <h2 class="text-lg font-black text-gray-800 mb-4 text-center">สมัครสมาชิกลูกค้า</h2>
+                <div class="space-y-3">
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">ชื่อ - นามสกุลจริง</label>
+                        <input id="reg-fullname" type="text" placeholder="เช่น นายสมชาย สายกิน" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">เบอร์โทรศัพท์</label>
+                        <input id="reg-phone" type="tel" placeholder="เช่น 0891234567" maxlength="10" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">Username</label>
+                        <input id="reg-user" type="text" placeholder="ภาษาอังกฤษหรือตัวเลข" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-bold text-gray-500 block mb-1">Password</label>
+                        <input id="reg-pass" type="password" placeholder="อย่างน้อย 4 ตัว" class="w-full p-3 border border-gray-300 rounded-xl text-sm focus:outline-orange-500">
+                    </div>
+                    <button id="btn-submit-register" class="w-full bg-green-600 text-white p-3 rounded-xl font-bold hover:bg-green-700 shadow mt-2">ยืนยันการสมัคร</button>
+                </div>
+                <p class="text-center text-xs text-gray-500 mt-4">มีบัญชีอยู่แล้ว? <span id="go-login" class="text-orange-500 font-bold underline cursor-pointer">กลับไปหน้าล็อกอิน</span></p>
+            </div>
+        </div>
+
+        <div id="view-customer" class="hidden space-y-4">
+            <div class="flex items-center justify-between bg-orange-50 p-3 rounded-xl border border-orange-100 text-xs">
+                <span>👤 สมาชิก: <strong id="txt-customer-name" class="text-gray-800"></strong></span>
+                <button id="btn-pull-refresh" class="bg-white border border-orange-200 px-2.5 py-1 rounded-lg text-orange-600 font-bold shadow-sm active:scale-95 transition-transform">🔄 รีเฟรชหน้าจอ</button>
+            </div>
+            
+            <div id="tab-customer-tables">
+                <h3 class="font-bold text-gray-700 text-sm mb-3 flex items-center gap-1">🪑 <span>กรุณาเลือกโต๊ะที่ต้องการนั่ง:</span></h3>
+                <div id="customer-grid" class="grid grid-cols-2 gap-3"></div>
+            </div>
+
+            <div id="tab-customer-history" class="hidden space-y-3">
+                <h3 class="font-bold text-gray-700 text-sm mb-1">📋 ประวัติการจองของคุณ</h3>
+                <div id="history-list" class="space-y-3"></div>
+                <div id="history-empty" class="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200 hidden">
+                    <p class="text-sm text-gray-400">คุณยังไม่มีประวัติการจองในขณะนี้</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="view-shop" class="hidden">
+            <div class="flex gap-1 mb-3 bg-gray-100 p-1 rounded-xl">
+                <button id="btn-shop-pos" class="flex-1 py-2 text-[10px] font-bold rounded-lg transition-all bg-white text-orange-600 shadow-sm">📱 จัดการโต๊ะ</button>
+                <button id="btn-shop-kds-menu" class="flex-1 py-2 text-[10px] font-bold rounded-lg transition-all text-gray-500">🧑‍🍳 ครัว (KDS)</button>
+                <button id="btn-shop-history-menu" class="flex-1 py-2 text-[10px] font-bold rounded-lg transition-all text-gray-500">📜 ประวัติบิล</button>
+                <button id="btn-shop-staff-menu" class="flex-1 py-2 text-[10px] font-bold rounded-lg transition-all text-gray-500">🧑‍🍳 พนักงาน</button>
+                <button id="btn-shop-setting" class="flex-1 py-2 text-[10px] font-bold rounded-lg transition-all text-gray-500">⚙️ ตั้งค่า</button>
+            </div>
+
+            <div id="shop-summary-bar" class="bg-gradient-to-r from-gray-800 to-gray-900 text-white p-3 rounded-xl mb-3 flex justify-between items-center shadow-sm">
+                <div class="text-[11px] space-y-0.5">
+                    <p>🔒 ผู้ใช้งาน: <strong id="txt-shop-staff" class="text-orange-400"></strong></p>
+                    <p class="opacity-75">ตำแหน่ง: <span id="txt-shop-role"></span></p>
+                </div>
+                <div class="bg-white/10 px-3 py-1.5 rounded-lg text-right">
+                    <p class="text-[9px] uppercase tracking-wider opacity-60 font-bold">โต๊ะว่าง / ทั้งหมด</p>
+                    <p class="text-sm font-black text-green-400" id="txt-summary-tables">⏳ กำลังคำนวณ...</p>
+                </div>
+            </div>
+
+            <div id="shop-pos-section">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="font-bold text-gray-700 text-xs uppercase">ผังโต๊ะอาหารเรียลไทม์</h3>
+                    <button id="btn-add-table-quick" class="bg-orange-500 hover:bg-orange-600 text-white text-xs px-2.5 py-1 rounded-lg font-bold shadow">+ เพิ่มโต๊ะ</button>
+                </div>
+                <div id="shop-grid" class="grid grid-cols-2 gap-3"></div>
+            </div>
+
+            <div id="shop-kds-section" class="hidden space-y-3">
+                <div class="flex justify-between items-center">
+                    <h3 class="font-bold text-gray-700 text-sm flex items-center gap-1">🧑‍🍳 <span>รายการคิวอาหารในครัว (KDS)</span></h3>
+                    <span class="text-[10px] bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full font-bold">เรียงตาม FIFO / แยกกลุ่มการสั่ง ⏳</span>
+                </div>
+                <div id="shop-kds-list" class="space-y-4"></div>
+            </div>
+
+            <div id="shop-history-section" class="hidden space-y-3">
+                <h3 class="font-bold text-gray-700 text-sm">📜 ประวัติบิลรวมของทางร้าน</h3>
+                <div id="shop-all-history-list" class="space-y-2"></div>
+            </div>
+
+            <div id="shop-staff-section" class="hidden space-y-4">
+                <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                    <h4 class="font-black text-gray-800 mb-1 text-sm">🧑‍🍳 บริหารจัดการบุคลากร</h4>
+                    <div class="space-y-2 bg-gray-50 p-3 rounded-xl border border-gray-100 mb-4">
+                        <input id="input-staff-user" type="text" placeholder="Username พนักงาน" class="w-full p-2 border border-gray-300 rounded-lg text-xs bg-white">
+                        <input id="input-staff-fullname" type="text" placeholder="ชื่อ-นามสกุลจริง" class="w-full p-2 border border-gray-300 rounded-lg text-xs bg-white">
+                        <input id="input-staff-pass" type="password" placeholder="รหัสผ่าน (เฉพาะสร้างไอดีใหม่)" class="w-full p-2 border border-gray-300 rounded-lg text-xs bg-white">
+                        <div class="flex items-center gap-4 py-1 justify-center">
+                            <label class="inline-flex items-center text-xs"><input type="radio" name="reg-role" value="staff" checked class="mr-1"> พนักงาน</label>
+                            <label class="inline-flex items-center text-xs text-red-600"><input type="radio" name="reg-role" value="manager" class="mr-1"> ผู้จัดการ</label>
+                        </div>
+                        <button id="btn-add-staff" class="w-full bg-blue-600 text-white py-2 rounded-lg text-xs font-bold shadow">บันทึกข้อมูลทีมงาน</button>
+                    </div>
+                    <div id="setting-staff-list" class="space-y-2 max-h-52 overflow-y-auto"></div>
+                </div>
+            </div>
+
+            <div id="shop-setting-section" class="hidden space-y-4">
+                <div class="bg-gradient-to-br from-orange-500 to-amber-600 text-white p-4 rounded-2xl shadow-sm">
+                    <h4 class="font-bold text-xs mb-2">💰 ตั้งค่า QR Code รับเงินส่วนกลาง</h4>
+                    <div class="flex gap-2">
+                        <input id="input-shop-qr" type="text" placeholder="วาง URL รูปภาพ QR Code" class="flex-1 p-2 text-xs text-gray-800 bg-white rounded-lg">
+                        <button id="btn-save-qr" class="bg-gray-900 text-white text-xs px-3 rounded-lg font-bold">💾 บันทึก</button>
+                    </div>
+                </div>
+
+                <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-2">
+                    <h4 class="font-bold text-gray-800 text-xs">📁 จัดการหมวดหมู่</h4>
+                    <div class="flex gap-2">
+                        <input id="input-new-cat" type="text" placeholder="ชื่อหมวดหมู่ใหม่" class="flex-1 p-2 border border-gray-300 rounded-lg text-xs">
+                        <button id="btn-add-cat" class="bg-green-600 text-white px-3 rounded-lg text-sm font-bold">+</button>
+                    </div>
+                    <div id="setting-cat-list" class="flex flex-wrap gap-1.5 pt-1"></div>
+                </div>
+
+                <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-2">
+                    <h4 class="font-bold text-gray-800 text-xs">🍛 จัดการเมนูอาหาร</h4>
+                    <div class="space-y-2 bg-gray-50 p-2.5 rounded-xl border">
+                        <input id="input-food-name" type="text" placeholder="ชื่ออาหาร" class="w-full p-2 border rounded-lg text-xs bg-white">
+                        <div class="flex gap-2">
+                            <input id="input-food-price" type="number" placeholder="ราคา" class="w-1/2 p-2 border rounded-lg text-xs bg-white">
+                            <select id="select-food-cat" class="w-1/2 p-2 border rounded-lg text-xs bg-white"></select>
+                        </div>
+                        <button id="btn-add-food" class="w-full bg-orange-500 text-white py-2 rounded-lg text-xs font-bold">เพิ่มเมนู</button>
+                    </div>
+                    <div id="setting-food-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                </div>
+
+                <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                    <h4 class="font-bold text-red-600 text-xs mb-2">🗑️ ลบโต๊ะออกจากระบบ</h4>
+                    <div id="setting-table-list" class="grid grid-cols-3 gap-2"></div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="modal-ticket" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl">
+            <div class="bg-gradient-to-br from-green-500 to-emerald-600 text-white p-6 text-center pt-8">
+                <span class="text-xs bg-white/20 px-3 py-1 rounded-full">🎉 จองโต๊ะสำเร็จ!</span>
+                <h3 id="ticket-table-num" class="text-4xl font-black my-3">โต๊ะ T0</h3>
+                <p id="ticket-cust-name" class="text-sm opacity-95"></p>
+                <p class="text-[10px] mt-2 text-green-100">สามารถตรวจสอบสถานะได้ที่แท็บประวัติการจอง</p>
+            </div>
+            <div class="p-3 bg-gray-50">
+                <button id="btn-close-modal" class="bg-gray-800 text-white font-bold text-xs py-2.5 rounded-xl w-full">ปิดหน้าต่าง</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-order" class="fixed inset-0 bg-black/50 z-50 flex items-end justify-center hidden">
+        <div class="bg-white rounded-t-3xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="bg-gray-100 p-4 border-b flex justify-between items-center">
+                <div>
+                    <h3 id="order-modal-title" class="text-base font-bold text-gray-800">จัดการโต๊ะ T0</h3>
+                    <p id="order-modal-cust" class="text-xs text-gray-500"></p>
+                </div>
+                <button id="btn-close-order" class="text-gray-400 text-lg font-bold p-1">✕</button>
+            </div>
+            <div id="shop-checkin-bar" class="bg-orange-50 p-3 border-b border-orange-100 hidden flex gap-2">
+                <button id="btn-shop-arrived" class="flex-1 bg-green-600 text-white font-bold py-2 rounded-lg text-xs shadow">✅ ลูกค้ามาถึงแล้ว</button>
+                <button id="btn-shop-cancel-booking" class="flex-1 bg-red-600 text-white font-bold py-2 rounded-lg text-xs shadow">❌ ยกเลิกการจองนี้</button>
+            </div>
+            <div class="p-4 flex-1 overflow-y-auto space-y-4">
+                <div class="flex gap-1.5 overflow-x-auto pb-1" id="order-cat-tabs"></div>
+                <div id="order-food-grid" class="grid grid-cols-2 gap-2"></div>
+                <div class="border-t pt-3">
+                    <div class="flex justify-between items-center mb-2">
+                        <h4 class="font-bold text-xs text-gray-700">🛒 รายการอาหารที่กำลังสั่งรอบนี้:</h4>
+                        <button id="btn-action-move-table" class="bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold px-2 py-1 rounded shadow-sm hidden">🔄 ย้าย/รวมโต๊ะ</button>
+                    </div>
+                    <div id="current-cart-items" class="space-y-1.5 mb-4 bg-orange-50/50 p-2 rounded-xl border border-orange-100"></div>
+                    
+                    <div class="flex justify-between items-center my-2 border-t pt-2">
+                        <h4 class="font-bold text-xs text-gray-500">🍽️ รายการอาหารรวมที่ส่งครัวแล้ว:</h4>
+                        <button id="btn-send-to-kitchen" class="bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black px-3 py-1.5 rounded-lg shadow-sm active:scale-95 transition-all">🧑‍🍳 ส่งรายการเข้าครัว</button>
+                    </div>
+                    <div id="current-table-orders" class="space-y-1.5"></div>
+                </div>
+            </div>
+            <div class="p-4 bg-gray-50 border-t grid grid-cols-2 gap-3">
+                <button id="btn-action-assign" class="bg-gray-700 text-white font-bold py-3 rounded-xl text-xs shadow">เปิดโต๊ะ Walk-in</button>
+                <button id="btn-action-bill" class="bg-orange-500 text-white font-bold py-3 rounded-xl text-xs shadow">🧾 เช็คบิล ปิดโต๊ะ</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-bill" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+            <div class="bg-gray-800 text-white p-4 text-center font-bold text-sm flex justify-between items-center">
+                <span id="bill-title">ใบเสร็จ</span>
+                <button id="btn-close-bill" class="text-gray-400 text-lg">✕</button>
+            </div>
+            <div class="p-4 flex-1 overflow-y-auto space-y-4">
+                <div id="bill-items-list" class="space-y-2 text-xs border-b pb-3"></div>
+                <div class="flex justify-between items-center text-lg font-black text-gray-900">
+                    <span>ยอดรวมสุทธิ:</span>
+                    <span id="bill-total-price">0.00 บาท</span>
+                </div>
+                <div id="bill-qr-container" class="bg-gray-50 p-4 rounded-xl border border-dashed flex flex-col items-center justify-center gap-2">
+                    <p id="txt-qr-instruction" class="text-[11px] font-bold text-orange-600 text-center"></p>
+                    <img id="img-bill-qrcode" src="" alt="QR Code" class="w-36 h-36 object-contain rounded-lg border p-1 bg-white">
+                </div>
+            </div>
+            <div class="p-4 bg-gray-50 border-t" id="bill-footer-actions">
+                <button id="btn-confirm-checkout" class="w-full bg-red-600 text-white font-bold py-3 rounded-xl shadow text-xs">💰 ยืนยันรับเงิน & เปิดโต๊ะว่าง</button>
+            </div>
+        </div>
+    </div>
+
+    <nav id="customer-nav" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-gray-200 h-16 flex items-center justify-around z-30 hidden">
+        <button id="nav-btn-tables" class="flex flex-col items-center justify-center flex-1 h-full text-orange-500 font-bold text-xs gap-1"><span>🪑</span><span>เลือกจองโต๊ะ</span></button>
+        <button id="nav-btn-history" class="flex flex-col items-center justify-center flex-1 h-full text-gray-400 font-medium text-xs gap-1"><span>📋</span><span>ประวัติการจอง</span></button>
+    </nav>
+
+    <script>
+        const SUPABASE_URL = "https://ngjlyohpdzvjphkkzpmr.supabase.co";
+        const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5namx5b2hwZHp2anBoa2t6cG1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExNTczMzcsImV4cCI6MjA5NjczMzMzN30.srhNWZBh8rB4po_5QvIez87QuArsMX1glcjuqt_fddQ";
+        const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+        let loggedInUser = null; 
+        let selectedTableNum = ''; 
+        let activeOrderCatId = null;
+        let cachedQrCodeUrl = ''; 
+        let dialogCallback = null;
+        
+        let currentOrderCart = []; 
+
+        function showLoading(show) {
+            const overlay = document.getElementById('loading-overlay');
+            if (show) overlay.classList.remove('hidden'); else overlay.classList.add('hidden');
+        }
+
+        async function handleSupabaseCall(callback, errorMessage = "เกิดข้อผิดพลาดในการเชื่อมต่อฐานข้อมูล") {
+            showLoading(true);
+            try {
+                const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 8000));
+                return await Promise.race([callback(), timeoutPromise]);
+            } catch (error) {
+                console.error(error);
+                openCustomDialog("❌ ล้มเหลว", error.message === 'Timeout' ? "การเชื่อมต่อหมดเวลา (Timeout) กรุณาลองใหม่อีกครั้ง" : errorMessage, false);
+                return null;
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        function adjustDialogQty(amount) {
+            const qtyInput = document.getElementById('dialog-food-qty');
+            let currentQty = parseInt(qtyInput.value) || 1;
+            currentQty += amount;
+            if (currentQty < 1) currentQty = 1;
+            qtyInput.value = currentQty;
+        }
+
+        // ปรับปรุงฟังก์ชัน Custom Dialog เพื่อรองรับฟิลด์เพิ่มโต๊ะพร้อมที่นั่งสำหรับผู้จัดการ
+        function openCustomDialog(title, message, isConfirm = false, isInput = false, defaultValue = "", callback = null, showBookingFields = false, showTime = true, showFoodOrderFields = false, showTableFields = false) {
+            document.getElementById('dialog-title').innerText = title;
+            document.getElementById('dialog-message').innerText = message;
+            document.getElementById('dialog-icon').innerText = title.includes("❌") ? "❌" : (isConfirm ? "❓" : "⚠️");
+            
+            const inputContainer = document.getElementById('dialog-input-container');
+            const inputField = document.getElementById('dialog-input-field');
+            const bookingFields = document.getElementById('dialog-booking-fields');
+            const foodOrderFields = document.getElementById('dialog-food-order-fields');
+            const tableFields = document.getElementById('dialog-table-fields');
+
+            inputContainer.classList.add('hidden');
+            bookingFields.classList.add('hidden');
+            foodOrderFields.classList.add('hidden');
+            tableFields.classList.add('hidden');
+
+            if (showFoodOrderFields) {
+                foodOrderFields.classList.remove('hidden');
+                document.getElementById('dialog-food-qty').value = "1";
+                document.getElementById('dialog-food-note').value = "";
+            } else if (showTableFields) {
+                inputContainer.classList.remove('hidden');
+                inputField.classList.remove('hidden');
+                inputField.value = defaultValue;
+                inputField.placeholder = "ระบุชื่อ/หมายเลขโต๊ะ เช่น T5";
+                tableFields.classList.remove('hidden');
+                document.getElementById('dialog-input-seats').value = "4";
+            } else if (isInput) {
+                inputContainer.classList.remove('hidden');
+                inputField.value = defaultValue;
+                inputField.placeholder = "กรอกข้อมูลที่นี่...";
+                inputField.classList.remove('hidden');
+            } else if (showBookingFields) {
+                inputContainer.classList.remove('hidden');
+                inputField.classList.add('hidden');
+            }
+
+            if (showBookingFields) {
+                bookingFields.classList.remove('hidden');
+                document.getElementById('dialog-input-count').value = "1";
+                document.getElementById('dialog-input-expire-time').value = "";
+            }
+
+            const btnCancel = document.getElementById('btn-dialog-cancel');
+            if (!isConfirm && !isInput && !showBookingFields && !showFoodOrderFields && !showTableFields) {
+                btnCancel.classList.add('hidden');
+            } else {
+                btnCancel.classList.remove('hidden');
+            }
+
+            document.getElementById('modal-custom-dialog').classList.remove('hidden');
+            dialogCallback = callback;
+        }
+
+        document.getElementById('btn-dialog-confirm').addEventListener('click', () => {
+            document.getElementById('modal-custom-dialog').classList.add('hidden');
+            if (dialogCallback) {
+                const inputVal = document.getElementById('dialog-input-field').value.trim();
+                const countVal = parseInt(document.getElementById('dialog-input-count').value) || 1;
+                const expireTimeVal = document.getElementById('dialog-input-expire-time').value;
+                const foodQty = parseInt(document.getElementById('dialog-food-qty').value) || 1;
+                const foodNote = document.getElementById('dialog-food-note').value.trim();
+                const seatsVal = parseInt(document.getElementById('dialog-input-seats').value) || 4;
+                
+                dialogCallback(true, inputVal, { count: countVal, expireTime: expireTimeVal, qty: foodQty, note: foodNote, seats: seatsVal });
+            }
+        });
+
+        document.getElementById('btn-dialog-cancel').addEventListener('click', () => {
+            document.getElementById('modal-custom-dialog').classList.add('hidden');
+            if (dialogCallback) dialogCallback(false, "", null);
+        });
+
+        const viewAuth = document.getElementById('view-auth');
+        const viewCustomer = document.getElementById('view-customer');
+        const viewShop = document.getElementById('view-shop');
+        const boxLogin = document.getElementById('box-login');
+        const boxRegister = document.getElementById('box-register');
+        const btnLogout = document.getElementById('btn-logout');
+        const customerNav = document.getElementById('customer-nav');
+        const historyList = document.getElementById('history-list');
+
+        document.getElementById('go-register').addEventListener('click', () => { boxLogin.classList.add('hidden'); boxRegister.classList.remove('hidden'); });
+        document.getElementById('go-login').addEventListener('click', () => { boxRegister.classList.add('hidden'); boxLogin.classList.remove('hidden'); });
+
+        async function fetchShopSettings() {
+            const { data } = await _supabase.from('shop_settings').select('qr_code_url').eq('id', 1).maybeSingle();
+            if(data) {
+                cachedQrCodeUrl = data.qr_code_url;
+                const qrInput = document.getElementById('input-shop-qr');
+                if(qrInput) qrInput.value = data.qr_code_url;
+            }
+        }
+
+        async function checkAndAutoCancelExpiredBookings() {
+            try {
+                const now = new Date().toISOString();
+                const { data: expiredBookings } = await _supabase
+                    .from('bookings')
+                    .select('*')
+                    .eq('status', 'active')
+                    .lt('expected_time', now);
+
+                if (expiredBookings && expiredBookings.length > 0) {
+                    for (const booking of expiredBookings) {
+                        await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', booking.table_num);
+                        await _supabase.from('bookings').update({ status: 'cancelled' }).eq('id', booking.id);
+                    }
+                    console.log(`[Auto-Cancel] ยกเลิกใบจองค้างเวลาสำเร็จจำนวน: ${expiredBookings.length} รายการ`);
+                }
+            } catch (err) {
+                console.error("Auto cancel check error:", err);
+            }
+        }
+
+        document.getElementById('btn-submit-register').addEventListener('click', async () => {
+            const fullname = document.getElementById('reg-fullname').value.trim();
+            const phone = document.getElementById('reg-phone').value.trim();
+            const username = document.getElementById('reg-user').value.trim().toLowerCase();
+            const password = document.getElementById('reg-pass').value.trim();
+            
+            if(!fullname || !phone || !username || !password) return openCustomDialog("คำเตือน", "กรุณากรอกข้อมูลให้ครบถ้วนครับ", false);
+            if(phone.length < 9) return openCustomDialog("คำเตือน", "กรุณากรอกเบอร์โทรศัพท์ที่ถูกต้อง", false);
+
+            await handleSupabaseCall(async () => {
+                const { data: checkUser } = await _supabase.from('users').select('username').eq('username', username).maybeSingle();
+                if(checkUser) return openCustomDialog("คำเตือน", "Username นี้ถูกใช้งานแล้ว", false);
+
+                await _supabase.from('users').insert([{ username, password, fullname, role: 'customer', phone_number: phone }]);
+                openCustomDialog("สำเร็จ", "สมัครสมาชิกสำเร็จ!", false, false, "", () => {
+                    boxRegister.classList.add('hidden'); boxLogin.classList.remove('hidden');
+                    document.getElementById('login-user').value = username;
+                });
+            }, "สมัครสมาชิกไม่สำเร็จ");
+        });
+
+        document.getElementById('btn-submit-login').addEventListener('click', async () => {
+            const user = document.getElementById('login-user').value.trim().toLowerCase();
+            const pass = document.getElementById('login-pass').value.trim();
+            if(!user || !pass) return openCustomDialog("คำเตือน", "กรุณาระบุชื่อผู้ใช้และรหัสผ่านครับ");
+
+            await handleSupabaseCall(async () => {
+                const { data: userData } = await _supabase.from('users').select('*').eq('username', user).eq('password', pass).maybeSingle();
+                if(!userData) return openCustomDialog("❌ ล้มเหลว", "ชื่อผู้ใช้ หรือ รหัสผ่านไม่ถูกต้อง");
+
+                loggedInUser = userData;
+                viewAuth.classList.add('hidden');
+                btnLogout.classList.remove('hidden');
+
+                await fetchShopSettings();
+                await checkAndAutoCancelExpiredBookings();
+
+                if(loggedInUser.role === 'customer') {
+                    document.getElementById('txt-customer-name').innerText = `${loggedInUser.fullname} (${loggedInUser.phone_number || 'ไม่มีเบอร์'})`;
+                    viewCustomer.classList.remove('hidden');
+                    customerNav.classList.remove('hidden');
+                    switchTab('tables');
+                } else {
+                    document.getElementById('txt-shop-staff').innerText = loggedInUser.fullname;
+                    document.getElementById('txt-shop-role').innerText = loggedInUser.role === 'manager' ? 'ผู้จัดการร้าน' : 'พนักงานทั่วไป';
+                    viewShop.classList.remove('hidden');
+                    setupMenuAccessByRole();
+                    switchShopMenu('pos');
+                }
+                renderApp();
+            }, "เข้าสู่ระบบไม่สำเร็จ");
+        });
+
+        btnLogout.addEventListener('click', () => {
+            loggedInUser = null; btnLogout.classList.add('hidden');
+            viewCustomer.classList.add('hidden'); viewShop.classList.add('hidden'); customerNav.classList.add('hidden');
+            viewAuth.classList.remove('hidden');
+        });
+
+        function setupMenuAccessByRole() {
+            const btnStaff = document.getElementById('btn-shop-staff-menu');
+            const btnSetting = document.getElementById('btn-shop-setting');
+            
+            if (loggedInUser && loggedInUser.role === 'manager') {
+                btnStaff.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 cursor-pointer opacity-100";
+                btnStaff.innerText = "🧑‍🍳 พนักงาน";
+                btnSetting.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 cursor-pointer opacity-100";
+                btnSetting.innerText = "⚙️ ตั้งค่า";
+            } else {
+                btnStaff.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-400 opacity-40 cursor-not-allowed";
+                btnStaff.innerText = "🧑‍🍳 พนักงาน 🔒";
+                btnSetting.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-400 opacity-40 cursor-not-allowed";
+                btnSetting.innerText = "⚙️ ตั้งค่า 🔒";
+            }
+        }
+
+        function switchShopMenu(menu) {
+            if (loggedInUser.role !== 'manager' && (menu === 'staff' || menu === 'setting')) {
+                openCustomDialog("⚠️ ติดสิทธิ์การเข้าถึง", "ฟังก์ชันนี้เฉพาะผู้จัดการร้านเท่านั้นครับ");
+                return;
+            }
+
+            const secPos = document.getElementById('shop-pos-section');
+            const secKds = document.getElementById('shop-kds-section');
+            const secHistory = document.getElementById('shop-history-section');
+            const secStaff = document.getElementById('shop-staff-section');
+            const secSetting = document.getElementById('shop-setting-section');
+
+            const btnPos = document.getElementById('btn-shop-pos');
+            const btnKds = document.getElementById('btn-shop-kds-menu');
+            const btnHistory = document.getElementById('btn-shop-history-menu');
+            const btnStaff = document.getElementById('btn-shop-staff-menu');
+            const btnSetting = document.getElementById('btn-shop-setting');
+
+            secPos.classList.add('hidden'); secKds.classList.add('hidden'); secHistory.classList.add('hidden'); secStaff.classList.add('hidden'); secSetting.classList.add('hidden');
+            btnPos.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-500 hover:bg-gray-100";
+            btnKds.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-500 hover:bg-gray-100";
+            btnHistory.className = "flex-1 py-2 text-[10px] font-bold rounded-lg text-gray-500 hover:bg-gray-100";
+            
+            setupMenuAccessByRole();
+
+            if (menu === 'pos') {
+                secPos.classList.remove('hidden');
+                btnPos.className = "flex-1 py-2 text-[10px] font-bold rounded-lg bg-white text-orange-600 shadow-sm";
+                renderApp();
+            } else if (menu === 'kds') {
+                secKds.classList.remove('hidden');
+                btnKds.className = "flex-1 py-2 text-[10px] font-bold rounded-lg bg-white text-orange-600 shadow-sm";
+                fetchAndRenderKDS();
+            } else if (menu === 'history') {
+                secHistory.classList.remove('hidden');
+                btnHistory.className = "flex-1 py-2 text-[10px] font-bold rounded-lg bg-white text-orange-600 shadow-sm";
+                fetchAndRenderShopAllHistory();
+            } else if (menu === 'staff') {
+                secStaff.classList.remove('hidden');
+                btnStaff.className = "flex-1 py-2 text-[10px] font-bold rounded-lg bg-white text-orange-600 shadow-sm";
+                loadSettingsData();
+            } else if (menu === 'setting') {
+                secSetting.classList.remove('hidden');
+                btnSetting.className = "flex-1 py-2 text-[10px] font-bold rounded-lg bg-white text-orange-600 shadow-sm";
+                loadSettingsData();
+            }
+        }
+        document.getElementById('btn-shop-pos').addEventListener('click', () => switchShopMenu('pos'));
+        document.getElementById('btn-shop-kds-menu').addEventListener('click', () => switchShopMenu('kds'));
+        document.getElementById('btn-shop-history-menu').addEventListener('click', () => switchShopMenu('history'));
+        document.getElementById('btn-shop-staff-menu').addEventListener('click', () => switchShopMenu('staff'));
+        document.getElementById('btn-shop-setting').addEventListener('click', () => switchShopMenu('setting'));
+
+        function switchTab(tab) {
+            if (tab === 'tables') {
+                document.getElementById('tab-customer-tables').classList.remove('hidden');
+                document.getElementById('tab-customer-history').classList.add('hidden');
+                document.getElementById('nav-btn-tables').className = "flex flex-col items-center justify-center flex-1 h-full text-orange-500 font-bold text-xs gap-1";
+                document.getElementById('nav-btn-history').className = "flex flex-col items-center justify-center flex-1 h-full text-gray-400 font-medium text-xs gap-1";
+                renderApp();
+            } else {
+                document.getElementById('tab-customer-tables').classList.add('hidden');
+                document.getElementById('tab-customer-history').classList.remove('hidden');
+                document.getElementById('nav-btn-tables').className = "flex flex-col items-center justify-center flex-1 h-full text-gray-400 font-medium text-xs gap-1";
+                document.getElementById('nav-btn-history').className = "flex flex-col items-center justify-center flex-1 h-full text-orange-500 font-bold text-xs gap-1";
+                fetchAndRenderHistory();
+            }
+        }
+        document.getElementById('nav-btn-tables').addEventListener('click', () => switchTab('tables'));
+        document.getElementById('nav-btn-history').addEventListener('click', () => switchTab('history'));
+        document.getElementById('btn-pull-refresh').addEventListener('click', () => renderApp());
+
+        async function fetchTableAndSummaryData() {
+            await checkAndAutoCancelExpiredBookings();
+            const { data: tables } = await _supabase.from('tables').select('*').order('table_num');
+            if (!tables) return;
+
+            const totalTables = tables.length;
+            const availableTables = tables.filter(t => t.status === 'available').length;
+            document.getElementById('txt-summary-tables').innerText = `${availableTables} / ${totalTables} โต๊ะ`;
+
+            const customerGrid = document.getElementById('customer-grid'); 
+            if(customerGrid) {
+                customerGrid.innerHTML = '';
+                tables.forEach(table => {
+                    const isOccupied = table.status === 'occupied';
+                    const seats = table.seats_count || 4; 
+                    const btn = document.createElement('button');
+                    btn.className = `p-4 rounded-2xl font-bold text-sm flex flex-col items-center justify-center border-2 transition-all relative ${isOccupied ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed' : 'bg-white border-orange-200 text-gray-800 active:scale-95 shadow-sm'}`;
+                    btn.disabled = isOccupied;
+                    
+                    btn.innerHTML = `
+                        <span class="text-xs text-gray-400 absolute top-2 right-2 flex items-center gap-0.5">👥 ${seats}</span>
+                        <span class="text-2xl my-1">${isOccupied ? '🍽️' : '✨'}</span>
+                        <span class="font-black text-base text-gray-800">โต๊ะ ${table.table_num}</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full mt-1.5 font-bold ${isOccupied ? 'bg-gray-200 text-gray-500' : 'bg-green-100 text-green-700'}">${isOccupied ? 'ไม่ว่าง' : 'ว่าง กดจอง'}</span>
+                    `;
+                    if (!isOccupied) btn.onclick = () => doCustomerBooking(table.table_num, seats);
+                    customerGrid.appendChild(btn);
+                });
+            }
+
+            const shopGrid = document.getElementById('shop-grid'); 
+            if(shopGrid) {
+                shopGrid.innerHTML = '';
+                tables.forEach(table => {
+                    const isOccupied = table.status === 'occupied';
+                    const seats = table.seats_count || 4;
+                    const card = document.createElement('div');
+                    card.className = `p-3.5 rounded-xl border-2 flex flex-col justify-between h-32 cursor-pointer transition-all shadow-sm ${isOccupied ? 'bg-rose-50 border-rose-300 text-rose-900' : 'bg-emerald-50 border-emerald-300 text-emerald-800'}`;
+                    
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start w-full">
+                            <div>
+                                <span class="font-black text-base block">โต๊ะ ${table.table_num}</span>
+                                <span class="text-[9px] opacity-60">ขนาด: ${seats} ที่นั่ง</span>
+                            </div>
+                            <span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md ${isOccupied ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white'}">${isOccupied ? 'มีลูกค้า' : 'โต๊ะว่าง'}</span>
+                        </div>
+                        <p class="text-xs font-medium truncate text-gray-600 mt-1">${isOccupied ? `👤 ${table.current_customer}` : '— ไม่มีข้อมูล —'}</p>
+                        <span class="text-[9px] text-center w-full block bg-black/5 text-gray-500 py-1 rounded-md font-bold hover:bg-black/10">⚙️ จัดการ / สั่งอาหาร</span>
+                    `;
+                    card.onclick = () => openOrderModal(table.table_num, table.current_customer, table.status, seats);
+                    shopGrid.appendChild(card);
+                });
+            }
+        }
+
+        async function renderApp() {
+            await handleSupabaseCall(async () => {
+                await fetchTableAndSummaryData();
+                if (!document.getElementById('shop-kds-section').classList.contains('hidden')) {
+                    await fetchAndRenderKDS();
+                }
+            }, "ไม่สามารถดึงข้อมูลผังโต๊ะได้");
+        }
+
+        async function fetchAndRenderKDS() {
+            const { data: orders, error } = await _supabase.from('order_items').select('*').eq('is_kitchen_done', false).order('id', { ascending: true });
+            const kdsContainer = document.getElementById('shop-kds-list');
+            if (!kdsContainer) return;
+            kdsContainer.innerHTML = '';
+
+            if (!orders || orders.length === 0) {
+                kdsContainer.innerHTML = `<div class="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200 text-xs text-gray-400">🧑‍🍳 ตอนนี้ยังไม่มีรายการคิวอาหารที่ต้องทำครับ</div>`;
+                return;
+            }
+
+            const groupedOrders = {};
+            orders.forEach(order => {
+                const gId = order.group_id || `legacy-${order.table_num}`;
+                if (!groupedOrders[gId]) {
+                    groupedOrders[gId] = {
+                        table_num: order.table_num,
+                        group_key: gId,
+                        items: []
+                    };
+                }
+                groupedOrders[gId].items.push(order);
+            });
+
+            Object.values(groupedOrders).forEach((group, index) => {
+                const groupCard = document.createElement('div');
+                groupCard.className = "bg-white rounded-xl border-2 border-orange-200 overflow-hidden shadow-sm space-y-2 pb-1";
+                
+                groupCard.innerHTML = `
+                    <div class="bg-orange-50 px-3 py-2 border-b border-orange-100 flex justify-between items-center">
+                        <div class="flex items-center gap-1.5">
+                            <span class="bg-gray-800 text-white font-black px-2 py-0.5 rounded text-[11px]">คิวที่ #${index + 1}</span>
+                            <span class="bg-orange-500 text-white font-bold px-2 py-0.5 rounded text-[11px]">โต๊ะ ${group.table_num}</span>
+                        </div>
+                        <button onclick="finishWholeGroupKDS('${group.group_key}', '${group.table_num}')" class="text-[10px] text-white font-bold bg-green-600 hover:bg-green-700 px-2 py-1 rounded shadow-sm">เสร็จทั้งกรุ๊ป ✔️</button>
+                    </div>
+                    <div class="px-3 py-1 divide-y divide-gray-100" id="items-box-${group.group_key}"></div>
+                `;
+                
+                kdsContainer.appendChild(groupCard);
+                const itemsBox = document.getElementById(`items-box-${group.group_key}`);
+
+                group.items.forEach(order => {
+                    const itemDiv = document.createElement('div');
+                    itemDiv.className = "py-2 flex justify-between items-center text-xs";
+                    const noteSpan = order.note ? `<p class="text-[10px] text-red-500 font-bold mt-0.5">⚠️ ${order.note}</p>` : '';
+                    
+                    itemDiv.innerHTML = `
+                        <div class="flex-1 pr-2">
+                            <div class="flex items-center gap-2">
+                                <span class="font-bold text-gray-800 text-sm">${order.item_name}</span>
+                                <span class="text-orange-600 font-black text-sm">x${order.quantity}</span>
+                            </div>
+                            ${noteSpan}
+                        </div>
+                        <button onclick="finishKitchenOrder(${order.id}, '${order.item_name}', '${order.table_num}')" class="bg-gray-100 hover:bg-green-100 text-gray-600 hover:text-green-700 p-1.5 rounded-lg border border-gray-200 transition-colors">✅ ทำเสร็จ</button>
+                    `;
+                    itemsBox.appendChild(itemDiv);
+                });
+            });
+        }
+
+        window.finishWholeGroupKDS = async (groupKey, tableNum) => {
+            await handleSupabaseCall(async () => {
+                await _supabase.from('order_items').update({ is_kitchen_done: true }).eq('group_id', groupKey);
+                fetchAndRenderKDS();
+            }, `ไม่สามารถบันทึกรายการกลุ่มอาหารของโต๊ะ ${tableNum} ว่าเสร็จสิ้นทั้งหมดได้`);
+        };
+
+        window.finishKitchenOrder = async (orderId, itemName, tableNum) => {
+            await handleSupabaseCall(async () => {
+                await _supabase.from('order_items').update({ is_kitchen_done: true }).eq('id', orderId);
+                fetchAndRenderKDS();
+            }, `ไม่สามารถบันทึกรายการอาหาร ${itemName} ของโต๊ะ ${tableNum} ว่าเสร็จแล้วได้`);
+        };
+
+        // ปรับปรุงระบบจองของลูกค้า: เช็คจำนวนที่นั่งสูงสุดของโต๊ะ หากไม่พอกับจำนวนคนจะแจ้งเตือนทันที
+        async function doCustomerBooking(tableNum, maxSeats) {
+            if (!loggedInUser) return;
+            
+            const { data: existingActiveBooking } = await _supabase
+                .from('bookings')
+                .select('id')
+                .eq('customer_name', loggedInUser.fullname)
+                .in('status', ['active', 'arrived'])
+                .limit(1);
+
+            if (existingActiveBooking && existingActiveBooking.length > 0) {
+                return openCustomDialog("⚠️ ไม่สามารถจองเพิ่มได้", "สิทธิ์บัญชีของคุณมีรายการจองที่กำลังใช้งานอยู่แล้ว 1 โต๊ะในระบบครับ", false);
+            }
+
+            openCustomDialog(
+                "ระบุข้อมูลการจองโต๊ะ", 
+                `กรุณาระบุจำนวนผู้เข้าใช้บริการ และเวลาสิ้นสุดการจองสำหรับโต๊ะ ${tableNum} (โต๊ะนี้รองรับได้สูงสุด ${maxSeats} ที่นั่ง)`, 
+                true, 
+                false, 
+                "", 
+                async (confirmed, _, extraData) => {
+                    if (!confirmed || !extraData) return;
+                    
+                    // ระบบแจ้งเตือนตรวจสอบ: หากที่นั่งไม่เหมาะสมกับจำนวนลูกค้า
+                    if (extraData.count > maxSeats) {
+                        return openCustomDialog("❌ ที่นั่งไม่พอ", `ขออภัยครับ โต๊ะ ${tableNum} มีที่นั่งไม่เพียงพอสำหรับผู้รับบริการ ${extraData.count} คน (นั่งได้สูงสุด ${maxSeats} คน)`, false);
+                    }
+
+                    if (!extraData.expireTime) {
+                        return openCustomDialog("คำเตือน", "กรุณาระบุเวลาที่จะจองโต๊ะถึงกี่โมงก่อนโดนระบบยกเลิกครับ", false);
+                    }
+
+                    const nowObj = new Date();
+                    const [expireHours, expireMinutes] = extraData.expireTime.split(':');
+                    const targetTimeObj = new Date(nowObj.getFullYear(), nowObj.getMonth(), nowObj.getDate(), parseInt(expireHours), parseInt(expireMinutes), 0);
+                    
+                    if (targetTimeObj < nowObj) {
+                        targetTimeObj.setDate(targetTimeObj.getDate() + 1);
+                    }
+
+                    await handleSupabaseCall(async () => {
+                        const customerIdentifier = `${loggedInUser.fullname} (📞 ${loggedInUser.phone_number || 'ไม่มีเบอร์'})`;
+                        await _supabase.from('tables').update({ status: 'occupied', current_customer: customerIdentifier }).eq('table_num', tableNum);
+                        
+                        const { data } = await _supabase.from('bookings').insert([{ 
+                            customer_name: customerIdentifier, 
+                            table_num: tableNum, 
+                            status: 'active', 
+                            bill_items: [], 
+                            total_amount: 0.00,
+                            expected_time: targetTimeObj.toISOString(),
+                            customer_count: extraData.count
+                        }]).select().single();
+                        
+                        if (data) {
+                            document.getElementById('ticket-table-num').innerText = `โต๊ะ ${data.table_num}`;
+                            document.getElementById('ticket-cust-name').innerText = `ผู้จอง: ${data.customer_name}\n(👥 ${extraData.count} คน | ⏰ ถึงเวลา: ${extraData.expireTime} น.)`;
+                            document.getElementById('modal-ticket').classList.remove('hidden');
+                            await fetchTableAndSummaryData();
+                        }
+                    }, "จองโต๊ะไม่สำเร็จ");
+                }, 
+                true, 
+                true  
+            );
+        }
+        
+        document.getElementById('btn-close-modal').addEventListener('click', () => document.getElementById('modal-ticket').classList.add('hidden'));
+
+        async function fetchAndRenderHistory() {
+            if (!loggedInUser) return;
+            await handleSupabaseCall(async () => {
+                const { data: records } = await _supabase.from('bookings').select('*').like('customer_name', `${loggedInUser.fullname}%`).order('id', { ascending: false });
+                if (!records || records.length === 0) { 
+                    historyList.innerHTML = ''; document.getElementById('history-empty').classList.remove('hidden'); return; 
+                }
+                document.getElementById('history-empty').classList.add('hidden'); historyList.innerHTML = '';
+                
+                records.forEach(record => {
+                    const card = document.createElement('div');
+                    card.className = "bg-white p-4 rounded-xl border border-gray-200 flex justify-between items-center shadow-sm text-sm cursor-pointer hover:bg-gray-50";
+                    
+                    let statusText = ""; let badgeColor = "text-gray-500";
+                    if(record.status === 'active') { statusText = `● จองสำเร็จ (รอไปร้าน | 👥 ${record.customer_count || 1} คน)`; badgeColor = "text-amber-600"; }
+                    if(record.status === 'arrived') { statusText = "● มาถึงร้านแล้ว (กำลังทาน)"; badgeColor = "text-green-600 font-bold"; }
+                    if(record.status === 'cancelled') { statusText = "● ยกเลิกแล้ว"; badgeColor = "text-red-500"; }
+                    if(record.status === 'completed') { statusText = "● เช็คบิลแล้ว (ดูประวัติ/ให้ทิป)"; badgeColor = "text-blue-600 font-bold"; }
+
+                    card.innerHTML = `<div><p class="font-bold text-gray-800">โต๊ะ ${record.table_num}</p><p class="text-xs ${badgeColor} mt-0.5">${statusText}</p></div>`;
+                    
+                    if (record.status === 'active' || record.status === 'arrived') {
+                        card.addEventListener('click', () => {
+                            document.getElementById('ticket-table-num').innerText = `โต๊ะ ${record.table_num}`;
+                            const timeString = record.expected_time ? new Date(record.expected_time).toLocaleTimeString('th-TH', {hour: '2-digit', minute:'2-digit'}) : 'ไม่ระบุ';
+                            document.getElementById('ticket-cust-name').innerText = `ข้อมูลผู้จอง: ${record.customer_name}\n(👥 ${record.customer_count || 1} คน | ⏰ ยกเลิกหากเกิน: ${timeString} น.)`;
+                            document.getElementById('modal-ticket').classList.remove('hidden');
+                        });
+                    }
+
+                    if (record.status === 'active') {
+                        const cancelBtn = document.createElement('button');
+                        cancelBtn.className = "bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1 rounded-xl text-xs font-bold transition-colors";
+                        cancelBtn.innerText = "ยกเลิกจอง";
+                        cancelBtn.onclick = (e) => {
+                            e.stopPropagation();
+                            openCustomDialog("ยืนยันยกเลิก", `ต้องการยกเลิกการจองโต๊ะ ${record.table_num} ใช่หรือไม่?`, true, false, "", async (yes) => {
+                                if(!yes) return;
+                                await handleSupabaseCall(async () => {
+                                    await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', record.table_num);
+                                    await _supabase.from('bookings').update({ status: 'cancelled' }).eq('id', record.id);
+                                    fetchAndRenderHistory(); await fetchTableAndSummaryData();
+                                }, "ยกเลิกการจองไม่สำเร็จ");
+                            });
+                        };
+                        card.appendChild(cancelBtn);
+                    } 
+                    else if (record.status === 'completed') {
+                        card.onclick = () => {
+                            document.getElementById('bill-title').innerText = `ประวัติบิล โต๊ะ ${record.table_num}`;
+                            const listContainer = document.getElementById('bill-items-list'); listContainer.innerHTML = '';
+                            
+                            (record.bill_items || []).forEach(i => {
+                                listContainer.innerHTML += `<div class="flex justify-between"><span>${i.name} (x${i.qty})</span><span>${(i.price * i.qty).toFixed(2)} บ.</span></div>`;
+                            });
+                            document.getElementById('bill-total-price').innerText = `${parseFloat(record.total_amount || 0).toFixed(2)} บาท`;
+                            
+                            document.getElementById('txt-qr-instruction').innerText = "☕ Scan เพื่อให้ทิปร้านค้า (สำหรับบริการที่ประทับใจ)";
+                            document.getElementById('txt-qr-instruction').className = "text-[11px] font-black text-emerald-600 text-center bg-emerald-50 px-3 py-1 rounded-full w-full";
+
+                            document.getElementById('img-bill-qrcode').src = cachedQrCodeUrl || "https://placeholder.co/150";
+                            document.getElementById('modal-bill').classList.remove('hidden');
+                            document.getElementById('bill-footer-actions').classList.add('hidden'); 
+                        };
+                    }
+                    historyList.appendChild(card);
+                });
+            }, "ไม่สามารถดึงข้อมูลประวัติได้");
+        }
+
+        async function fetchAndRenderShopAllHistory() {
+            await handleSupabaseCall(async () => {
+                const { data: allBills } = await _supabase.from('bookings').select('*').eq('status', 'completed').order('created_at', { ascending: false });
+                const listContainer = document.getElementById('shop-all-history-list');
+                listContainer.innerHTML = '';
+                
+                if (!allBills || allBills.length === 0) {
+                    listContainer.innerHTML = `<div class="text-center py-8 text-gray-400 text-xs">ยังไม่มีประวัติการเช็คบิลในระบบ</div>`;
+                    return;
+                }
+
+                allBills.forEach(bill => {
+                    const date = new Date(bill.created_at).toLocaleTimeString('th-TH', {hour: '2-digit', minute:'2-digit'});
+                    const div = document.createElement('div');
+                    div.className = "bg-white p-3 rounded-xl border border-gray-200 flex justify-between items-center shadow-sm text-xs";
+                    div.innerHTML = `
+                        <div>
+                            <p class="font-bold text-gray-800">💰 โต๊ะ ${bill.table_num} — ยอด ${parseFloat(bill.total_amount).toFixed(2)} บ.</p>
+                            <p class="text-[10px] text-gray-400">ลูกค้า: ${bill.customer_name} | เวลา ${date} น.</p>
+                        </div>
+                        <button class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded font-bold">ดูบิล</button>
+                    `;
+                    div.querySelector('button').onclick = () => {
+                        document.getElementById('bill-title').innerText = `บิลย้อนหลัง โต๊ะ ${bill.table_num}`;
+                        const itemsBox = document.getElementById('bill-items-list'); itemsBox.innerHTML = '';
+                        (bill.bill_items || []).forEach(i => {
+                            itemsBox.innerHTML += `<div class="flex justify-between"><span>${i.name} (x${i.quantity || i.qty})</span><span>${(i.price * (i.quantity || i.qty)).toFixed(2)} บ.</span></div>`;
+                        });
+                        document.getElementById('bill-total-price').innerText = `${parseFloat(bill.total_amount).toFixed(2)} บาท`;
+                        document.getElementById('txt-qr-instruction').innerText = "บิลนี้ชำระเงินเสร็จสิ้นแล้ว";
+                        document.getElementById('txt-qr-instruction').className = "text-[10px] text-center text-gray-400 w-full";
+                        document.getElementById('img-bill-qrcode').src = cachedQrCodeUrl;
+                        document.getElementById('modal-bill').classList.remove('hidden');
+                        document.getElementById('bill-footer-actions').classList.add('hidden');
+                    };
+                    listContainer.appendChild(div);
+                });
+            }, "ไม่สามารถดึงประวัติบิลของร้านได้");
+        }
+
+        async function openOrderModal(tableNum, customerName, tableStatus, maxSeats) {
+            selectedTableNum = tableNum;
+            currentOrderCart = []; 
+            
+            document.getElementById('order-modal-title').innerText = `จัดการโต๊ะ ${tableNum}`;
+            document.getElementById('order-modal-cust').innerText = customerName ? `ข้อมูลติดต่อ: ${customerName}` : `สถานะ: โต๊ะว่าง (รองรับได้ ${maxSeats} ที่นั่ง)`;
+            document.getElementById('modal-order').classList.remove('hidden');
+
+            const checkinBar = document.getElementById('shop-checkin-bar');
+            checkinBar.classList.add('hidden');
+
+            if (customerName) {
+                const { data: bData } = await _supabase.from('bookings').select('*').eq('table_num', tableNum).in('status', ['active', 'arrived']).order('id', { ascending: false }).limit(1);
+                if (bData && bData.length > 0 && bData[0].status === 'active') checkinBar.classList.remove('hidden');
+            }
+
+            const btnBill = document.getElementById('btn-action-bill');
+            const btnWalkin = document.getElementById('btn-action-assign');
+            const btnMoveTable = document.getElementById('btn-action-move-table');
+
+            if (tableStatus === 'available') {
+                btnBill.disabled = true;
+                btnBill.className = "bg-gray-300 text-gray-500 font-bold py-3 rounded-xl text-xs shadow cursor-not-allowed opacity-50";
+                btnWalkin.disabled = false;
+                btnWalkin.className = "bg-gray-700 text-white font-bold py-3 rounded-xl text-xs shadow";
+                btnMoveTable.classList.add('hidden');
+                
+                // สำหรับพนักงานเปิดโต๊ะ Walk-in หน้าร้าน ให้ส่งค่าจำนวนที่นั่งสูงสุดไปด้วย
+                btnWalkin.onclick = () => doShopWalkInAssign(tableNum, maxSeats);
+            } else {
+                btnBill.disabled = false;
+                btnBill.className = "bg-orange-500 text-white font-bold py-3 rounded-xl text-xs shadow";
+                btnWalkin.disabled = true;
+                btnWalkin.className = "bg-gray-300 text-gray-500 font-bold py-3 rounded-xl text-xs shadow cursor-not-allowed opacity-50";
+                btnMoveTable.classList.remove('hidden');
+                btnMoveTable.onclick = () => doMoveOrMergeTable(tableNum);
+            }
+
+            loadOrderMenuSystem(tableStatus); 
+            renderCurrentCartView(); 
+            renderCurrentTableOrders(tableStatus);
+        }
+        document.getElementById('btn-close-order').addEventListener('click', () => document.getElementById('modal-order').classList.add('hidden'));
+
+        async function doMoveOrMergeTable(fromTableNum) {
+            openCustomDialog("🔄 ย้าย / รวมโต๊ะอาหาร", "กรุณาระบุหมายเลขโต๊ะปลายทางที่ต้องการย้ายไป (เช่น T2):", true, true, "", async (confirmed, toTableNum) => {
+                if (!confirmed || !toTableNum) return;
+                const targetTable = toTableNum.toUpperCase().trim();
+                if (fromTableNum === targetTable) return openCustomDialog("⚠️ เตือน", "ไม่สามารถย้ายไปโต๊ะเดียวกันได้ครับ");
+
+                await handleSupabaseCall(async () => {
+                    const { data: tDest } = await _supabase.from('tables').select('*').eq('table_num', targetTable).maybeSingle();
+                    if (!tDest) return openCustomDialog("❌ ล้มเหลว", `ไม่พบข้อมูลโต๊ะ ${targetTable} ในระบบ`);
+
+                    const { data: bSource } = await _supabase.from('bookings').select('*').eq('table_num', fromTableNum).in('status', ['active', 'arrived']).maybeSingle();
+                    const { data: itemsSource } = await _supabase.from('order_items').select('*').eq('table_num', fromTableNum);
+
+                    // ตรวจสอบที่นั่งปลายทางถ้าย้ายแบบปกติ
+                    if (tDest.status === 'available' && bSource && bSource.customer_count > (tDest.seats_count || 4)) {
+                        return openCustomDialog("❌ ที่นั่งไม่พอ", `ไม่สามารถย้ายได้ เนื่องจากโต๊ะเป้าหมาย ${targetTable} นั่งได้สูงสุดเพียง ${tDest.seats_count || 4} คน แต่จำนวนลูกค้ากลุ่มนี้มี ${bSource.customer_count} คน`, false);
+                    }
+
+                    if (tDest.status === 'available') {
+                        await _supabase.from('tables').update({ status: 'occupied', current_customer: tDest.current_customer ? tDest.current_customer : (bSource ? bSource.customer_name : 'ลูกค้าทั่วไป') }).eq('table_num', targetTable);
+                        if (bSource) await _supabase.from('bookings').update({ table_num: targetTable }).eq('id', bSource.id);
+                        if (itemsSource && itemsSource.length > 0) {
+                            for (const item of itemsSource) {
+                                await _supabase.from('order_items').update({ table_num: targetTable }).eq('id', item.id);
+                            }
+                        }
+                        await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', fromTableNum);
+                        openCustomDialog("สำเร็จ", `ทำการย้ายจากโต๊ะ ${fromTableNum} ไปยังโต๊ะ ${targetTable} เรียบร้อย!`, false);
+                    } else {
+                        const { data: bDest } = await _supabase.from('bookings').select('*').eq('table_num', targetTable).in('status', ['active', 'arrived']).maybeSingle();
+                        if (itemsSource && itemsSource.length > 0) {
+                            for (const item of itemsSource) {
+                                const { data: existItem } = await _supabase.from('order_items').select('*').eq('table_num', targetTable).eq('item_name', item.item_name).eq('note', item.note).maybeSingle();
+                                if (existItem) {
+                                    await _supabase.from('order_items').update({ quantity: existItem.quantity + item.quantity }).eq('id', existItem.id);
+                                    await _supabase.from('order_items').delete().eq('id', item.id);
+                                } else {
+                                    await _supabase.from('order_items').update({ table_num: targetTable }).eq('id', item.id);
+                                }
+                            }
+                        }
+                        if (bSource) await _supabase.from('bookings').update({ status: 'cancelled' }).eq('id', bSource.id);
+                        await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', fromTableNum);
+                        openCustomDialog("สำเร็จ", `ทำการรวมรายการอาหารของโต๊ะ ${fromTableNum} เข้ากับโต๊ะ ${targetTable} สำเร็จ!`, false);
+                    }
+
+                    document.getElementById('modal-order').classList.add('hidden');
+                    await fetchTableAndSummaryData();
+                }, "เกิดข้อผิดพลาดในการย้ายหรือรวมโต๊ะ");
+            });
+        }
+
+        document.getElementById('btn-shop-arrived').addEventListener('click', async () => {
+            const { data: bData } = await _supabase.from('bookings').select('*').eq('table_num', selectedTableNum).eq('status', 'active').order('id', { ascending: false }).limit(1);
+            if (bData && bData.length > 0) {
+                await handleSupabaseCall(async () => {
+                    await _supabase.from('bookings').update({ status: 'arrived' }).eq('id', bData[0].id);
+                    document.getElementById('shop-checkin-bar').classList.add('hidden');
+                    document.getElementById('btn-action-bill').disabled = false;
+                    document.getElementById('btn-action-bill').className = "bg-orange-500 text-white font-bold py-3 rounded-xl text-xs shadow";
+                    await fetchTableAndSummaryData();
+                    loadOrderMenuSystem('occupied'); renderCurrentTableOrders('occupied');
+                }, "ไม่สามารถเช็คอินลูกค้าได้");
+            }
+        });
+
+        document.getElementById('btn-shop-cancel-booking').addEventListener('click', () => {
+            openCustomDialog("ยกเลิกใบจอง", `ต้องการยกเลิกใบจองของโต๊ะ ${selectedTableNum} ใช่หรือไม่?`, true, false, "", async (yes) => {
+                if (!yes) return;
+                await handleSupabaseCall(async () => {
+                    const { data: bData } = await _supabase.from('bookings').select('*').eq('table_num', selectedTableNum).eq('status', 'active').order('id', { ascending: false }).limit(1);
+                    if (bData && bData.length > 0) await _supabase.from('bookings').update({ status: 'cancelled' }).eq('id', bData[0].id);
+                    await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', selectedTableNum);
+                    document.getElementById('modal-order').classList.add('hidden');
+                    await fetchTableAndSummaryData();
+                }, "ยกเลิกใบจองไม่สำเร็จ");
+            });
+        });
+
+        // ฟังก์ชันเมื่อพนักงานเปิดโต๊ะ Walk-in หน้างาน (เพิ่มการตรวจสอบที่นั่งไม่พอ)
+        function doShopWalkInAssign(tableNum, maxSeats) {
+            openCustomDialog("เปิดโต๊ะ Walk-in", `ระบุข้อมูลชื่อลูกค้าสำหรับโต๊ะ ${tableNum}:`, true, true, "ลูกค้าทั่วไป", async (confirmed, inputName, extraData) => {
+                if (!confirmed || !inputName) return;
+                
+                const customerCount = extraData ? extraData.count : 1;
+                
+                // แจ้งเตือนของพนักงานหากระบุจำนวนคนเดินเข้ามาเกินขนาดโต๊ะ
+                if (customerCount > maxSeats) {
+                    return openCustomDialog("❌ ที่นั่งไม่พอ", `ไม่สามารถเปิดโต๊ะได้ เนื่องจากจำนวนลูกค้า (${customerCount} คน) เกินขีดจำกัดของโต๊ะ ${tableNum} ซึ่งรองรับได้สูงสุด ${maxSeats} คน`, false);
+                }
+
+                openCustomDialog("ระบุเบอร์โทรศัพท์ลูกค้า", "กรุณาระบุเบอร์โทรศัพท์ติดต่อสำหรับบิล Walk-in นี้", true, true, "", async (phoneConfirmed, inputPhone) => {
+                    const finalPhone = phoneConfirmed && inputPhone ? inputPhone.trim() : 'ไม่ระบุเบอร์';
+                    const combinedCustomerData = `${inputName} (👥 ${customerCount} คน | 📞 ${finalPhone})`;
+
+                    await handleSupabaseCall(async () => {
+                        await _supabase.from('tables').update({ status: 'occupied', current_customer: combinedCustomerData }).eq('table_num', tableNum);
+                        await _supabase.from('bookings').insert([{ 
+                            customer_name: combinedCustomerData, 
+                            table_num: tableNum, 
+                            status: 'arrived', 
+                            bill_items: [], 
+                            total_amount: 0.00,
+                            expected_time: new Date().toISOString(),
+                            customer_count: customerCount
+                        }]);
+                        document.getElementById('order-modal-cust').innerText = `ลูกค้า: ${combinedCustomerData}`;
+                        
+                        document.getElementById('btn-action-bill').disabled = false;
+                        document.getElementById('btn-action-bill').className = "bg-orange-500 text-white font-bold py-3 rounded-xl text-xs shadow";
+                        document.getElementById('btn-action-assign').disabled = true;
+                        document.getElementById('btn-action-assign').className = "bg-gray-300 text-gray-500 font-bold py-3 rounded-xl text-xs shadow cursor-not-allowed opacity-50";
+
+                        await fetchTableAndSummaryData();
+                        loadOrderMenuSystem('occupied'); renderCurrentTableOrders('occupied');
+                    }, "เปิดโต๊ะ Walk-in ล้มเหลว");
+                });
+            }, true, true);
+        }
+
+        async function loadOrderMenuSystem(tableStatus) {
+            const { data: cats } = await _supabase.from('categories').select('*').order('id');
+            const { data: items } = await _supabase.from('items').select('*');
+            if(!cats || !items) return;
+            if(!activeOrderCatId && cats.length > 0) activeOrderCatId = cats[0].id;
+
+            const tabContainer = document.getElementById('order-cat-tabs'); tabContainer.innerHTML = '';
+            cats.forEach(c => {
+                const btn = document.createElement('button');
+                btn.className = `px-3 py-1 text-xs font-bold rounded-full border shrink-0 ${activeOrderCatId === c.id ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-200'}`;
+                btn.innerText = c.name;
+                btn.onclick = () => { activeOrderCatId = c.id; loadOrderMenuSystem(tableStatus); };
+                tabContainer.appendChild(btn);
+            });
+
+            const foodGrid = document.getElementById('order-food-grid'); foodGrid.innerHTML = '';
+            items.filter(i => i.category_id === activeOrderCatId).forEach(i => {
+                const btn = document.createElement('button');
+                const isDisabled = (tableStatus === 'available');
+                
+                btn.className = `p-2.5 border rounded-xl text-left flex flex-col justify-between transition-transform ${isDisabled ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed opacity-50' : 'bg-gray-50 border-gray-200 text-gray-700 active:scale-95'}`;
+                btn.innerHTML = `<span class="font-bold text-[11px] truncate w-full">${i.name}</span><span class="text-xs text-orange-600 font-bold mt-1">${i.price} บ.</span>`;
+                
+                btn.disabled = isDisabled;
+                if (!isDisabled) {
+                    btn.onclick = () => askFoodDetailsBeforeOrder(i.name, i.price, tableStatus);
+                }
+                foodGrid.appendChild(btn);
+            });
+        }
+
+        function askFoodDetailsBeforeOrder(itemName, price, tableStatus) {
+            if (tableStatus === 'available') return;
+            
+            openCustomDialog(
+                `📝 สั่งเมนู: ${itemName}`, 
+                `ระบุจำนวนจานและข้อกำหนดเพิ่มเติมของเมนูนี้`, 
+                false, false, "", 
+                async (confirmed, _, foodData) => {
+                    if (!confirmed || !foodData) return;
+                    
+                    const quantity = foodData.qty || 1;
+                    const note = foodData.note || "";
+                    
+                    const existIndex = currentOrderCart.findIndex(c => c.item_name === itemName && c.note === note);
+                    if (existIndex > -1) {
+                        currentOrderCart[existIndex].quantity += quantity;
+                    } else {
+                        currentOrderCart.push({
+                            item_name: itemName,
+                            price: price,
+                            quantity: quantity,
+                            note: note
+                        });
+                    }
+                    renderCurrentCartView();
+                }, 
+                false, false, true
+            );
+        }
+
+        function renderCurrentCartView() {
+            const cartBox = document.getElementById('current-cart-items');
+            if(!cartBox) return;
+            cartBox.innerHTML = '';
+            
+            if(currentOrderCart.length === 0) {
+                cartBox.innerHTML = "<p class='text-[10px] text-gray-400 text-center py-2'>📥 ยังไม่มีรายการอาหารค้างในตะกร้ากดสั่งรอบนี้</p>";
+                return;
+            }
+            
+            currentOrderCart.forEach((item, index) => {
+                const div = document.createElement('div');
+                div.className = "flex justify-between items-center text-xs bg-white p-1.5 rounded border border-orange-100";
+                const noteText = item.note ? ` <span class="text-red-500 font-bold">(${item.note})</span>` : '';
+                div.innerHTML = `
+                    <span>${item.item_name}${noteText} <strong class="text-orange-600">x${item.quantity}</strong></span>
+                    <button onclick="removeItemFromCart(${index})" class="text-red-500 px-1 font-bold">✕</button>
+                `;
+                cartBox.appendChild(div);
+            });
+        }
+
+        window.removeItemFromCart = (index) => {
+            currentOrderCart.splice(index, 1);
+            renderCurrentCartView();
+        };
+
+        document.getElementById('btn-send-to-kitchen').addEventListener('click', async () => {
+            if (currentOrderCart.length === 0) {
+                return openCustomDialog("⚠️ ตะกร้าว่างเปล่า", "กรุณาเลือกอาหารจากเมนูด้านบน เพื่อพักไว้ในตะกร้าก่อนกดยืนยันส่งครัวครับ");
+            }
+
+            const generatedGroupId = `GRP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+            await handleSupabaseCall(async () => {
+                for (const food of currentOrderCart) {
+                    await _supabase.from('order_items').insert([{ 
+                        table_num: selectedTableNum, 
+                        item_name: food.item_name, 
+                        price: food.price, 
+                        quantity: food.quantity,
+                        note: food.note,
+                        group_id: generatedGroupId, 
+                        is_kitchen_done: false
+                    }]);
+                }
+                
+                currentOrderCart = []; 
+                renderCurrentCartView();
+                renderCurrentTableOrders('occupied');
+                openCustomDialog("✨ ส่งคิวสำเร็จ", `ส่งอาหารชุดนี้เข้าครัวแยก Group ID เรียบร้อยแล้ว!`, false);
+            }, "เกิดข้อผิดพลาดในการส่งรายการอาหารเข้าสู่ห้องครัว");
+        });
+
+        async function renderCurrentTableOrders(tableStatus) {
+            const { data: orders } = await _supabase.from('order_items').select('*').eq('table_num', selectedTableNum).order('id');
+            const box = document.getElementById('current-table-orders'); box.innerHTML = '';
+            if(!orders || orders.length === 0) { box.innerHTML = "<p class='text-[11px] text-gray-400 text-center py-2'>ไม่มีรายการอาหารในครัวขณะนี้</p>"; return; }
+            
+            orders.forEach(o => {
+                const row = document.createElement('div');
+                row.className = "flex justify-between items-center bg-gray-50 px-2 py-1.5 rounded-lg text-xs border border-gray-100";
+                const isDisabled = (tableStatus === 'available');
+                const noteBadge = o.note ? `<span class="block text-[10px] text-red-500 font-medium">⚠️ หมายเหตุ: ${o.note}</span>` : '';
+                
+                row.innerHTML = `
+                    <div>
+                        <span>${o.item_name} <strong class="text-orange-500">x${o.quantity}</strong></span>
+                        <span class="text-[9px] bg-gray-200 text-gray-600 px-1 rounded ml-1 font-mono">${o.is_kitchen_done ? 'เสร็จแล้ว' : 'รอคิวครัว'}</span>
+                        ${noteBadge}
+                    </div>
+                    <button class="${isDisabled ? 'text-gray-300 cursor-not-allowed opacity-40' : 'text-red-500 font-bold'} p-1" ${isDisabled ? 'disabled' : ''}>✕</button>
+                `;
+                
+                if (!isDisabled) {
+                    row.querySelector('button').onclick = async () => {
+                        await _supabase.from('order_items').delete().eq('id', o.id);
+                        renderCurrentTableOrders(tableStatus);
+                    };
+                }
+                box.appendChild(row);
+            });
+        }
+
+        document.getElementById('btn-action-bill').addEventListener('click', async () => {
+            if(document.getElementById('btn-action-bill').disabled) return;
+
+            document.getElementById('modal-order').classList.add('hidden');
+            document.getElementById('bill-title').innerText = `ใบเสร็จโต๊ะ ${selectedTableNum}`;
+            document.getElementById('modal-bill').classList.remove('hidden');
+            document.getElementById('bill-footer-actions').classList.remove('hidden');
+
+            const { data: orders } = await _supabase.from('order_items').select('*').eq('table_num', selectedTableNum);
+            const listContainer = document.getElementById('bill-items-list'); listContainer.innerHTML = '';
+            let total = 0;
+
+            if(orders && orders.length > 0) {
+                orders.forEach(o => {
+                    const sub = o.price * o.quantity; total += sub;
+                    const noteText = o.note ? ` <span class="text-red-500">(${o.note})</span>` : '';
+                    listContainer.innerHTML += `<div class="flex justify-between text-gray-700"><span>${o.item_name}${noteText} (x${o.quantity})</span><span>${sub.toFixed(2)} บาท</span></div>`;
+                });
+            } else { listContainer.innerHTML = "<p class='text-center text-gray-400 py-4'>ไม่มีรายการอาหาร</p>"; }
+            document.getElementById('bill-total-price').innerText = `${total.toFixed(2)} บาท`;
+            
+            document.getElementById('txt-qr-instruction').innerText = "💰 Scan เพื่อชำระเงินค่าอาหาร";
+            document.getElementById('txt-qr-instruction').className = "text-[11px] font-bold text-orange-600 text-center w-full";
+            document.getElementById('img-bill-qrcode').src = cachedQrCodeUrl || "https://placeholder.co/150";
+        });
+        document.getElementById('btn-close-bill').addEventListener('click', () => document.getElementById('modal-bill').classList.add('hidden'));
+
+        document.getElementById('btn-confirm-checkout').addEventListener('click', async () => {
+            await handleSupabaseCall(async () => {
+                const { data: orders } = await _supabase.from('order_items').select('*').eq('table_num', selectedTableNum);
+                let total = 0; let billItemsArray = [];
+                if (orders) {
+                    orders.forEach(o => { 
+                        total += (o.price * o.quantity); 
+                        const finalName = o.note ? `${o.item_name} (${o.note})` : o.item_name;
+                        billItemsArray.push({ name: finalName, price: o.price, qty: o.quantity }); 
+                    });
+                }
+
+                const { data: activeB } = await _supabase.from('bookings').select('*').eq('table_num', selectedTableNum).in('status', ['active', 'arrived']).order('id', {ascending: false}).limit(1);
+                if(activeB && activeB.length > 0) {
+                    await _supabase.from('bookings').update({ status: 'completed', bill_items: billItemsArray, total_amount: total }).eq('id', activeB[0].id);
+                }
+                await _supabase.from('tables').update({ status: 'available', current_customer: null }).eq('table_num', selectedTableNum);
+                await _supabase.from('order_items').delete().eq('table_num', selectedTableNum);
+                
+                document.getElementById('modal-bill').classList.add('hidden');
+                openCustomDialog("สำเร็จ", "เช็คบิลเปิดโต๊ะว่างเรียบร้อยครับ!", false);
+                await fetchTableAndSummaryData();
+            }, "การยืนยันชำระเงินผิดพลาด");
+        });
+
+        document.getElementById('btn-save-qr').addEventListener('click', async () => {
+            const newUrl = document.getElementById('input-shop-qr').value.trim();
+            if(!newUrl) return openCustomDialog("คำเตือน", "กรุณาใส่ลิงก์รูปภาพ QR Code ก่อนครับ");
+
+            await handleSupabaseCall(async () => {
+                await _supabase.from('shop_settings').update({ qr_code_url: newUrl }).eq('id', 1);
+                cachedQrCodeUrl = newUrl;
+                openCustomDialog("สำเร็จ", "💾 อัปเดตบัญชี QR Code ส่วนกลางเสร็จสิ้น!", false);
+            }, "บันทึก QR Code ล้มเหลว");
+        });
+
+        async function loadSettingsData() {
+            const { data: cats } = await _supabase.from('categories').select('*').order('id');
+            const { data: items } = await _supabase.from('items').select('*').order('id');
+            const { data: tables } = await _supabase.from('tables').select('*').order('table_num');
+            const { data: staffList } = await _supabase.from('users').select('*').in('role', ['staff', 'manager']).order('id');
+
+            const staffListContainer = document.getElementById('setting-staff-list'); staffListContainer.innerHTML = '';
+            if(staffList) {
+                staffList.forEach(s => {
+                    let roleBadge = s.role === 'manager' ? '<span class="bg-red-100 text-red-600 px-1.5 py-0.5 rounded text-[10px] font-bold">ผู้จัดการ</span>' : '<span class="bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded text-[10px] font-bold">พนักงาน</span>';
+                    staffListContainer.innerHTML += `
+                        <div class="flex justify-between items-center bg-white p-2.5 border rounded-xl shadow-sm text-xs">
+                            <div><p class="font-bold text-gray-800">${s.fullname} ${roleBadge}</p><p class="text-[10px] text-gray-400">Username: ${s.username}</p></div>
+                            ${s.username !== 'adminmanager' ? `<button onclick="deleteStaffUser(${s.id})" class="text-red-500 font-bold px-2 py-1 bg-red-50 rounded-lg">ลบ</button>` : '<span class="text-[9px] text-gray-400">หลัก</span>'}
+                        </div>`;
+                });
+            }
+
+            const selectFoodCat = document.getElementById('select-food-cat'); selectFoodCat.innerHTML = '';
+            const catListContainer = document.getElementById('setting-cat-list'); catListContainer.innerHTML = '';
+            if(cats) {
+                cats.forEach(c => {
+                    selectFoodCat.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+                    catListContainer.innerHTML += `<span class="inline-flex items-center bg-gray-100 text-gray-800 px-2.5 py-1 rounded-full text-xs font-semibold">${c.name} <button onclick="deleteCategory(${c.id})" class="text-red-500 font-bold ml-1">✕</button></span>`;
+                });
+            }
+            const foodListContainer = document.getElementById('setting-food-list'); foodListContainer.innerHTML = '';
+            if(items) {
+                items.forEach(i => {
+                    foodListContainer.innerHTML += `<div class="flex justify-between items-center p-2 bg-white border rounded-xl text-xs"><span>${i.name} (${i.price} บ.)</span><button onclick="deleteFoodItem(${i.id})" class="text-red-500 font-bold">ลบ</button></div>`;
+                });
+            }
+            const tableListContainer = document.getElementById('setting-table-list'); tableListContainer.innerHTML = '';
+            if(tables) {
+                tables.forEach(t => {
+                    tableListContainer.innerHTML += `<button onclick="deleteTable('${t.table_num}')" class="p-2 bg-red-50 text-red-700 rounded-xl text-[10px] font-bold truncate">🗑️ โต๊ะ ${t.table_num} (👥 ${t.seats_count || 4})</button>`;
+                });
+            }
+        }
+
+        document.getElementById('btn-add-staff').addEventListener('click', async () => {
+            const username = document.getElementById('input-staff-user').value.trim().toLowerCase();
+            const fullname = document.getElementById('input-staff-fullname').value.trim();
+            const password = document.getElementById('input-staff-pass').value.trim();
+            const role = document.querySelector('input[name="reg-role"]:checked').value;
+
+            if(!username || !fullname) return openCustomDialog("คำเตือน", "กรุณากรอก Username และ ชื่อ-นามสกุลพนักงาน");
+
+            await handleSupabaseCall(async () => {
+                const { data: existUser } = await _supabase.from('users').select('*').eq('username', username).maybeSingle();
+                if (existUser) {
+                    await _supabase.from('users').update({ role: role, fullname: fullname }).eq('username', username);
+                    openCustomDialog("สำเร็จ", `🔄 อัปเดตสิทธิ์คุณ ${fullname} เรียบร้อย!`);
+                } else {
+                    if(!password) return openCustomDialog("คำเตือน", "ไม่พบบัญชีนี้ กรุณากรอกรหัสผ่านเพื่อสร้างบัญชีใหม่");
+                    await _supabase.from('users').insert([{ username, password, fullname, role }]);
+                    openCustomDialog("สำเร็จ", `✨ สร้างบัญชีทีมงานคนใหม่เรียบร้อยแล้ว!`);
+                }
+                loadSettingsData();
+            }, "บันทึกข้อมูลพนักงานล้มเหลว");
+        });
+
+        window.deleteStaffUser = (id) => {
+            openCustomDialog("ยืนยันการลบ", "คุณต้องการลบบัญชีทีมงานคนนี้ใช่ไหม?", true, false, "", async (yes) => {
+                if(yes) { await _supabase.from('users').delete().eq('id', id); loadSettingsData(); }
+            });
+        };
+
+        document.getElementById('btn-add-cat').addEventListener('click', async () => {
+            const name = document.getElementById('input-new-cat').value.trim();
+            if(!name) return;
+            await handleSupabaseCall(async () => {
+                await _supabase.from('categories').insert([{ name }]);
+                document.getElementById('input-new-cat').value = ''; loadSettingsData();
+            }, "เพิ่มหมวดหมู่ไม่สำเร็จ");
+        });
+
+        window.deleteCategory = (id) => {
+            openCustomDialog("ยืนยันการลบ", "ลบหมวดหมู่สินค้าชิ้นนี้?", true, false, "", async (yes) => {
+                if(yes) { await _supabase.from('categories').delete().eq('id', id); loadSettingsData(); }
+            });
+        };
+
+        document.getElementById('btn-add-food').addEventListener('click', async () => {
+            const name = document.getElementById('input-food-name').value.trim();
+            const price = parseFloat(document.getElementById('input-food-price').value);
+            const catId = parseInt(document.getElementById('select-food-cat').value);
+            if(!name || isNaN(price)) return openCustomDialog("เตือน", "กรุณากรอกข้อมูลอาหารให้ครบ");
+            await handleSupabaseCall(async () => {
+                await _supabase.from('items').insert([{ name, price, category_id: catId }]);
+                document.getElementById('input-food-name').value = ''; document.getElementById('input-food-price').value = ''; loadSettingsData();
+            }, "เพิ่มเมนูอาหารไม่สำเร็จ");
+        });
+
+        window.deleteFoodItem = (id) => {
+            openCustomDialog("ยืนยันการลบ", "ต้องการลบเมนูอาหารนี้ใช่หรือไม่?", true, false, "", async (yes) => {
+                if(yes) { await _supabase.from('items').delete().eq('id', id); loadSettingsData(); }
+            });
+        };
+
+        // ปรับปรุงระบบเพิ่มโต๊ะ: เพิ่มช่องให้กรอกด้วยว่าโต๊ะนี้นั่งได้กี่คนสำหรับ Manager
+        document.getElementById('btn-add-table-quick').addEventListener('click', () => {
+            openCustomDialog("เพิ่มโต๊ะใหม่เข้าสู่ระบบ", "ระบุหมายเลขโต๊ะ และจำนวนที่นั่งสูงสุดของโต๊ะนี้", true, false, "T5", async (confirmed, tNum, extraData) => {
+                if(!confirmed || !tNum) return;
+                
+                const finalSeatsCount = extraData ? extraData.seats : 4;
+
+                await handleSupabaseCall(async () => {
+                    await _supabase.from('tables').insert([{ 
+                        table_num: tNum.toUpperCase(), 
+                        status: 'available',
+                        seats_count: finalSeatsCount // บันทึกจำนวนที่นั่งลง Database
+                    }]);
+                    await fetchTableAndSummaryData();
+                    openCustomDialog("สำเร็จ", `✨ เพิ่มโต๊ะ ${tNum.toUpperCase()} ขนาด ${finalSeatsCount} ที่นั่งเรียบร้อยครับ`, false);
+                }, "เพิ่มโต๊ะไม่สำเร็จ");
+            }, false, false, false, true); // เปิดโหมดแสดง showTableFields
+        });
+
+        window.deleteTable = (tableNum) => {
+            openCustomDialog("ยืนยันลบโต๊ะ", `คุณต้องการลบโต๊ะ ${tableNum} ออกจากระบบถาวรใช่ไหม?`, true, false, "", async (yes) => {
+                if(yes) { 
+                    await _supabase.from('tables').delete().eq('table_num', tableNum); 
+                    loadSettingsData(); 
+                    await fetchTableAndSummaryData(); 
+                }
+            });
+        };
+
+        _supabase.channel('global-restaurant-sync')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'tables' }, () => fetchTableAndSummaryData())
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+                if(loggedInUser && loggedInUser.role === 'customer') fetchAndRenderHistory();
+                if(loggedInUser && loggedInUser.role !== 'customer' && document.getElementById('shop-history-section').classList.contains('hidden') === false) fetchAndRenderShopAllHistory();
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, () => {
+                if (loggedInUser && loggedInUser.role !== 'customer' && !document.getElementById('shop-kds-section').classList.contains('hidden')) {
+                    fetchAndRenderKDS();
+                }
+                if(!document.getElementById('modal-order').classList.contains('hidden')) {
+                    _supabase.from('tables').select('status').eq('table_num', selectedTableNum).maybeSingle().then(({data}) => {
+                        renderCurrentTableOrders(data ? data.status : 'occupied');
+                    });
+                }
+            })
+            .subscribe();
+
+    </script>
+</body>
+</html>
